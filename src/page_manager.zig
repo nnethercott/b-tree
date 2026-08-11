@@ -17,7 +17,7 @@ pub const PageManager = struct {
 
     const Self = @This();
 
-    pub fn init(file_name: []const u8, io: Io, len: usize) !PageManager {
+    pub fn init(target: *PageManager, file_name: []const u8, io: Io, len: usize) !void {
         // https://cookbook.ziglang.cc/01-02-mmap-file/
         const file = try std.Io.Dir.cwd().createFile(io, file_name, .{
             .read = true,
@@ -30,7 +30,7 @@ pub const PageManager = struct {
         const map = try file.createMemoryMap(io, .{ .len = len });
         errdefer map.destroy(io);
 
-        return .{
+        target.* = .{
             .io = io,
             .map = map,
             .page_size = std.heap.pageSize(),
@@ -38,7 +38,7 @@ pub const PageManager = struct {
         };
     }
 
-    fn getPage(self: *const Self, page_id: usize) []u8 {
+    fn get_page(self: *const Self, page_id: usize) []u8 {
         return self.map.memory[page_id * self.page_size .. (page_id + 1) * self.page_size];
     }
 
@@ -49,17 +49,14 @@ pub const PageManager = struct {
         self.map = try file.createMemoryMap(self.io, .{ .len = len });
     }
 
-    // FIXME: we need to raise the interface error. 
-    // Let's look into how we can do this better !
     fn alloc(self: *Self) !Store.KV {
-        // FIXME: should we err here or continue remapping ?
         if (self.offset * self.page_size >= self.map.memory.len) {
             try self.remap(2 * self.map.memory.len);
         }
         const id = self.offset;
         const kv: Store.KV = .{
             .key = id,
-            .bytes = self.getPage(id),
+            .bytes = self.get_page(id),
         };
         self.offset += 1;
 
@@ -70,7 +67,7 @@ pub const PageManager = struct {
         if (id >= self.offset) {
             return null;
         }
-        return self.getPage(id);
+        return self.get_page(id);
     }
 
     // Returns a file-backed implementation of the `Store` interface

@@ -10,7 +10,7 @@ const Store = @This();
 ptr: *anyopaque,
 vtable: *const VTable,
 
-const StoreError = error{Allocation};
+pub const StoreError = error{Allocation};
 
 pub const KV = struct {
     key: usize,
@@ -39,8 +39,8 @@ pub fn hash_store(T: type) type {
 
         const Self = @This();
 
-        pub fn init(allocator: std.mem.Allocator) Self {
-            return .{ .allocator = allocator, .table = .empty };
+        pub fn init(target: *Self, allocator: std.mem.Allocator) void {
+             target.* =.{ .allocator = allocator, .table = .empty };
         }
 
         pub fn deinit(self: *Self) void {
@@ -82,7 +82,9 @@ pub fn hash_store(T: type) type {
 test "hashstore works" {
     const Foo = struct { baz: []const u8 };
 
-    var hs: hash_store(Foo) = .init(std.testing.allocator);
+    var hs: hash_store(Foo) = undefined;
+    hs.init(std.testing.allocator);
+
     defer hs.deinit();
     var in_memory_store = hs.store();
 

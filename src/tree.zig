@@ -1,33 +1,27 @@
 const std = @import("std");
-const page = @import("slotted_page.zig");
 const Store = @import("Store.zig");
+const SlottedPage = @import("slotted_page.zig").SlottedPage;
 
 pub fn BTree(comptime fanout: usize, comptime k: type, comptime v: type) type {
     return struct {
-        root: *Page,
+        page: *Page,
         store: *Store,
 
         const Self = @This();
-        pub const Page = page.SlottedPage(fanout, k, v);
+        pub const Page = SlottedPage(fanout, k, v);
 
-        pub fn init(store: *Store) !Self {
-            const entry = try store.alloc();
-            const root: *Page = @ptrCast(@alignCast(entry.bytes));
-            root.* = .{
-                .header = .{
-                    .id = entry.key,
-                    .kind = .Leaf,
-                },
-            };
-            return .{ .root = root, .store = store };
+        pub fn init(target: *Self, store: *Store) !void {
+            const page = try Page.create(store, .Leaf);
+            target.* = .{ .page = page, .store = store };
         }
 
         pub fn insert(self: *Self, gpa: std.mem.Allocator, key: k, value: v) !void {
-            self.root = try self.root.insert(gpa, self.store, key, value);
+            const root = try self.page.insert(gpa, self.store, key, value);
+            self.page = root;
         }
 
         pub fn get(self: *const Self, key: k) ?v {
-            return self.root.get(self.store, key);
+            return self.page.get(self.store, key);
         }
     };
 }
@@ -39,7 +33,13 @@ test "bleh" {
 
     const Tree = BTree(2, i32, i32);
 
-    var tree: Tree = try .init(gpa);
+    var hs: Store.hash_store(Tree.Page) = undefined;
+    hs.init(gpa);
+    defer hs.deinit();
+    var store = hs.store();
+
+    var tree: Tree = undefined;
+    try tree.init(&store);
     try tree.insert(gpa, 0, 0);
     try tree.insert(gpa, 1, 1);
     try tree.insert(gpa, 2, 2);
