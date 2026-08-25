@@ -7,6 +7,8 @@ const Store = @import("Store.zig");
 // - figure out how to serialize/deserialize the bitmap
 // const roaring = @import("roaring.zig");
 
+// FIXME: better error handling/conversions
+
 pub const PageManager = struct {
     io: std.Io,
     map: Io.File.MemoryMap,
@@ -42,17 +44,14 @@ pub const PageManager = struct {
         return self.map.memory[page_id * self.page_size .. (page_id + 1) * self.page_size];
     }
 
-    fn remap(self: *Self, len: usize) !void {
-        const file = self.map.file;
-        self.map.destroy(self.io);
-        try file.setLength(self.io, len);
-        self.map = try file.createMemoryMap(self.io, .{ .len = len });
-    }
+    fn alloc(ptr: *anyopaque) Store.StoreError!Store.KV {
+        // FIXME: should throw some kind of error if we're  past the map size
+        // if (self.offset * self.page_size >= self.map.memory.len) {
+        //     // do something !
+        // }
 
-    fn alloc(self: *Self) !Store.KV {
-        if (self.offset * self.page_size >= self.map.memory.len) {
-            try self.remap(2 * self.map.memory.len);
-        }
+        const self: *Self = @ptrCast(@alignCast(ptr));
+
         const id = self.offset;
         const kv: Store.KV = .{
             .key = id,
@@ -63,7 +62,9 @@ pub const PageManager = struct {
         return kv;
     }
 
-    fn fetch(self: *Self, id: usize) ?[]u8 {
+    fn fetch(ptr: *anyopaque, id: usize) ?[]u8 {
+        const self: *Self = @ptrCast(@alignCast(ptr));
+
         if (id >= self.offset) {
             return null;
         }

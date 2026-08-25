@@ -7,3 +7,6 @@ zig-pkg/*
 
 # roaring source code
 roaring/*
+
+# db artifacts
+*.db
