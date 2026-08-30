@@ -1,6 +1,37 @@
 # b-tree
 A very very basic B+ Tree implementation in zig.
 
+# usage
+```zig
+const std = @import("std");
+
+const BTree = @import("tree.zig").BTree;
+const PageManager = @import("page_manager.zig").PageManager;
+
+fn main(init: std.process.Init) !void {
+    var arena = std.heap.ArenaAllocator.init(init.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+
+    // should be hidden in the internals
+    var m: PageManager = undefined;
+    try m.init("tree.db", init.io, std.heap.pageSize());
+
+    // comptime-known data structure 
+    const Tree = BTree(2, i32, i32);
+    var db: Tree = undefined;
+
+    var store = m.store();
+    try db.init(&store);
+
+    try db.insert(gpa, 0, 0);
+    try db.insert(gpa, 1, 1);
+    try db.insert(gpa, 2, 2);
+
+    std.debug.print("{d}\n", .{db.get(2)});
+}
+```
+
 # design
 
 ## slotted pages
