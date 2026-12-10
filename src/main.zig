@@ -13,45 +13,24 @@ pub fn main(init: std.process.Init) !void {
     try bleh(init);
 }
 
-// fn foo(init: std.process.Init) !void {
-//     var m: manager.PageManager = undefined;
-//     try m.init("nate.db", init.io, std.heap.pageSize());
-//
-//     var store = m.store();
-//
-//     const kv = try store.alloc();
-//     const buf = kv.bytes;
-//
-//     var fba: std.heap.FixedBufferAllocator = .init(buf);
-//     _ = try std.fmt.allocPrint(fba.allocator(), "hello, from nate", .{});
-//     try m.map.write(init.io);
-//
-//     _ = try store.alloc();
-//     // _ = try store.alloc();
-// }
-
+// TODO: how to do tmp dir + page managed store ?
 fn bleh(init: std.process.Init) !void {
-    var arena = std.heap.ArenaAllocator.init(init.gpa);
-    defer arena.deinit();
+    // var tree: BTree(i32, [:0]const u8) = undefined;
+    // tree.init(gpa);
+    // fanout should be determined automatically
+    const Tree = BTree(2, [:0]const u8, [:0]const u8);
+
+    var arena = init.arena;
     const gpa = arena.allocator();
 
-    const Tree = BTree(2, i32, i32);
-    var m: manager.PageManager = undefined;
-
-    // TODO: how to do tmp dir ?
-    try m.init("nate.db", init.io, 10 * std.heap.pageSize());
-
-    var store = m.store();
-
-    // okok
+    // this needs to be hidden !
+    var hs: hash_store(Tree.Page) = undefined;
+    hs.init(gpa);
+    defer hs.deinit();
+    var store = hs.store();
     var tree: Tree = undefined;
     try tree.init(&store);
 
-    try tree.insert(gpa, 0, 0);
-    try tree.insert(gpa, 1, 1);
-    try tree.insert(gpa, 2, 2);
-    try tree.insert(gpa, 3, 3);
-    try tree.insert(gpa, 4, 4);
-
-    std.debug.print("{any}\n", .{tree.get(4)});
+    try tree.insert(gpa, "hello", "world");
+    std.debug.print("{s}\n", .{tree.get("hello").?});
 }

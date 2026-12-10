@@ -84,17 +84,17 @@ test "hashstore works" {
 
     var hs: hash_store(Foo) = undefined;
     hs.init(std.testing.allocator);
-
     defer hs.deinit();
-    var in_memory_store = hs.store();
 
-    const kv = try in_memory_store.alloc();
+    var store = hs.store();
+
+    const kv = try store.alloc();
     const id = kv.key;
     const bytes = kv.bytes;
 
     const foo: *Foo = @ptrCast(@alignCast(bytes));
     foo.* = .{ .baz = "bar" };
-    const value = in_memory_store.fetch(id);
+    const value = store.fetch(id);
 
     try std.testing.expectEqualSlices(u8, value.?, bytes);
 }

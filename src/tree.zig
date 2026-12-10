@@ -2,6 +2,9 @@ const std = @import("std");
 const Store = @import("Store.zig");
 const SlottedPage = @import("slotted_page.zig").SlottedPage;
 
+// idea: copy the hashmap syntax for auto/unmanaged where unmanaged lets you pass in 
+// a Store impl ? check out hashmap impl for syntax reference
+
 pub fn BTree(comptime fanout: usize, comptime k: type, comptime v: type) type {
     return struct {
         page: *Page,
@@ -11,13 +14,12 @@ pub fn BTree(comptime fanout: usize, comptime k: type, comptime v: type) type {
         pub const Page = SlottedPage(fanout, k, v);
 
         pub fn init(target: *Self, store: *Store) !void {
-            const page = try Page.create(store, .Leaf);
+            const page = try Page.create(store, .leaf);
             target.* = .{ .page = page, .store = store };
         }
 
         pub fn insert(self: *Self, gpa: std.mem.Allocator, key: k, value: v) !void {
-            const root = try self.page.insert(gpa, self.store, key, value);
-            self.page = root;
+            self.page = try self.page.put(gpa, self.store, key, value);
         }
 
         pub fn get(self: *const Self, key: k) ?v {

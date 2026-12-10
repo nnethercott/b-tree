@@ -3,7 +3,6 @@ const expect = std.testing.expect;
 const Store = @import("Store.zig");
 
 pub fn SlottedPage(comptime capacity: usize, comptime k: type, comptime v: type) type {
-    // FIXME: comptime fn() comptime_int returning fanout from k, v as a default value
     // FIXME: add signature like .init(gpa, &cmpKey) ?
 
     return struct {
@@ -50,8 +49,8 @@ pub fn SlottedPage(comptime capacity: usize, comptime k: type, comptime v: type)
 
         fn full(self: *const Self) bool {
             switch (self.header.kind) {
-                .Leaf => return self.len == capacity,
-                .Internal => return (self.len == capacity and self.header.right_page != null),
+                .leaf => return self.len == capacity,
+                .internal => return (self.len == capacity and self.header.right_page != null),
             }
         }
 
@@ -68,15 +67,15 @@ pub fn SlottedPage(comptime capacity: usize, comptime k: type, comptime v: type)
         }
 
         /// Appends a cell unordered. Caller must ensure sorting of `offsets` afterwards
-        fn push_assume_capacity(self: *Self, cell: Cell) void {
-            const idx = self.next_free_idx() orelse self.len;
+        fn push_cell(self: *Self, cell: Cell) void {
+            const idx = self.next_free_cell_idx() orelse self.len;
             self.offsets[self.len] = idx;
             self.cells[idx] = cell;
             self.len += 1;
         }
 
-        fn insert_siblings(self: *Self, idx: usize, left: *Self, right: *Self) void {
-            const cell_idx = self.next_free_idx() orelse self.len;
+        fn put_siblings(self: *Self, idx: usize, left: *Self, right: *Self) void {
+            const cell_idx = self.next_free_cell_idx() orelse self.len;
             // NOTE: when you have a cell with just one header ptr this fails !
             // case capacity = 1
             const cell: Cell = .{
@@ -113,14 +112,14 @@ pub fn SlottedPage(comptime capacity: usize, comptime k: type, comptime v: type)
         }
 
         /// Retrieves the next available index in the page.
-        fn next_free_idx(self: *Self) ?usize {
+        fn next_free_cell_idx(self: *Self) ?usize {
             return self.header.next_free_idx_mut();
         }
 
         const Header = struct {
             const CellKind = enum {
-                Internal,
-                Leaf,
+                internal,
+                leaf,
             };
 
             id: usize,
@@ -138,11 +137,11 @@ pub fn SlottedPage(comptime capacity: usize, comptime k: type, comptime v: type)
             const FREEBLOCK_MASK: u32 = (1 << capacity) - 1;
 
             fn leaf(i: usize) Header {
-                return .{ .kind = .Leaf, .id = i };
+                return .{ .kind = .leaf, .id = i };
             }
 
             fn internal(i: usize) Header {
-                return .{ .kind = .Internal, .id = i };
+                return .{ .kind = .internal, .id = i };
             }
 
             fn next_free_idx_mut(self: *Header) ?usize {
@@ -174,15 +173,44 @@ pub fn SlottedPage(comptime capacity: usize, comptime k: type, comptime v: type)
             next_page: ?usize = null,
         };
 
+        // https://ziggit.dev/t/replacement-for-foo-100-since-0-17-0/18713/6
+        fn cmp_array(lhs: k, rhs: k) std.math.Order {
+            const Elem = @typeInfo(k).array.child;
+            return std.mem.order(Elem, &lhs, &rhs);
+        }
+
+        // TODO: type inference here to figure out how the ordering should look like
+        fn cmp_key(lhs: k, rhs: k) std.math.Order {
+            return switch (@typeInfo(k)) {
+                .array => cmp_array(lhs, rhs),
+                .pointer => |ptr| switch (@typeInfo(ptr.child)) {
+                    .array => cmp_array(lhs.*, rhs.*),
+                    // https://ziggit.dev/t/switching-on-an-errorset/8976
+                    else => std.math.order(lhs[0], rhs[0]),
+                },
+                else => std.math.order(lhs, rhs),
+            };
+        }
+
+        fn less_than(lhs: k, rhs: k) bool {
+            return switch (cmp_key(lhs, rhs)) {
+                .lt => true,
+                else => false,
+            };
+        }
+
+        // HACK: this is needed for heap sorting stuff i guess
+        // TODO: see if we can get rid of it
         const CmpHelpers = struct {
             const Ctx = struct { key: k, cells: []const Cell };
 
-            fn less_than_fn(ctx: Ctx, lhs: usize, rhs: usize) bool {
-                return ctx.cells[lhs].key < ctx.cells[rhs].key;
+            fn lt(ctx: Ctx, lhs: usize, rhs: usize) bool {
+                return less_than(ctx.cells[lhs].key, ctx.cells[rhs].key);
             }
 
-            fn cmp_key(ctx: Ctx, offset: usize) std.math.Order {
-                return std.math.order(ctx.key, ctx.cells[offset].key);
+            // https://ziggit.dev/t/replacement-for-foo-100-since-0-17-0/18713/6
+            fn cmp(ctx: Ctx, offset: usize) std.math.Order {
+                return cmp_key(ctx.key, ctx.cells[offset].key);
             }
         };
 
@@ -197,8 +225,8 @@ pub fn SlottedPage(comptime capacity: usize, comptime k: type, comptime v: type)
 
             /// Traversal helper for binary search
             const Mode = enum {
-                Insert,
-                Search,
+                insert,
+                search,
             };
 
             fn clear_and_free(self: *Traversal) void {
@@ -221,7 +249,7 @@ pub fn SlottedPage(comptime capacity: usize, comptime k: type, comptime v: type)
                     usize,
                     offsets,
                     CmpHelpers.Ctx{ .key = needle, .cells = cells },
-                    CmpHelpers.cmp_key,
+                    CmpHelpers.cmp,
                 ) orelse return null;
 
                 return cells[offsets[idx]];
@@ -236,7 +264,7 @@ pub fn SlottedPage(comptime capacity: usize, comptime k: type, comptime v: type)
                     usize,
                     offsets,
                     CmpHelpers.Ctx{ .key = needle, .cells = cells },
-                    CmpHelpers.cmp_key,
+                    CmpHelpers.cmp,
                 );
 
                 const page_id, const idx = blk: {
@@ -248,44 +276,44 @@ pub fn SlottedPage(comptime capacity: usize, comptime k: type, comptime v: type)
                     break :blk .{ page.right_page().?, MAGIC_OFFSET };
                 };
 
-                switch (self.mode) {
-                    .Insert => self.breadcrumbs.append(self.gpa.?, .{ page, idx }) catch return error.FailedToAllocate,
-                    .Search => {},
+                if (self.mode == .insert) {
+                    self.breadcrumbs.append(self.gpa.?, .{ page, idx }) catch return error.FailedToAllocate;
                 }
 
                 return page_id;
             }
         };
 
-        fn find_leaf(self: *Self, store: *Store, t: *Traversal, key: k) !*Self {
+        fn search(self: *Self, store: *Store, t: *Traversal, key: k) !*Self {
             const kind = self.header.kind;
 
             switch (kind) {
-                .Internal => {
+                .internal => {
                     const page_id = try t.binary_search_page(self, key);
                     // zero copy deser from bytes -> self
                     const ptr = store.fetch(page_id).?;
                     const page: *Self = @ptrCast(@alignCast(ptr));
-                    return page.find_leaf(store, t, key);
+                    return page.search(store, t, key);
                 },
-                .Leaf => return self,
+                .leaf => return self,
             }
         }
 
         // FIXME: should get rid of gpa here, it's only needed in the Traversal
-        pub fn insert(self: *Self, gpa: std.mem.Allocator, store: *Store, key: k, value: v) !*Self {
+        // the height of the tree can be computed by info in (store, fanout)
+        pub fn put(self: *Self, gpa: std.mem.Allocator, store: *Store, key: k, value: v) !*Self {
             var root = self;
 
-            var t: Traversal = .{ .mode = .Insert, .gpa = gpa };
+            var t: Traversal = .{ .mode = .insert, .gpa = gpa };
             defer t.clear_and_free();
 
-            var leaf = try self.find_leaf(store, &t, key);
+            var leaf = try self.search(store, &t, key);
 
             if (leaf.full()) {
-                const items = try leaf.split_cascade(store, &t);
+                const items = try leaf.split_recursive_upwards(store, &t);
                 const right = items.new_page;
 
-                if (right.first_cell().?.key > key) {
+                if (less_than(key, right.first_cell().?.key)) {
                     leaf = self;
                 } else {
                     leaf = right;
@@ -297,13 +325,13 @@ pub fn SlottedPage(comptime capacity: usize, comptime k: type, comptime v: type)
                 }
             }
 
-            leaf.push_assume_capacity(.{ .key = key, .value = value });
+            leaf.push_cell(.{ .key = key, .value = value });
 
             std.sort.heap(
                 usize,
                 leaf.offsets[0..leaf.len],
                 CmpHelpers.Ctx{ .key = key, .cells = leaf.cells_slice() },
-                CmpHelpers.less_than_fn,
+                CmpHelpers.lt,
             );
 
             return root;
@@ -328,7 +356,7 @@ pub fn SlottedPage(comptime capacity: usize, comptime k: type, comptime v: type)
             self.len = half;
             right.len = capacity - half;
 
-            if (kind == .Internal) {
+            if (kind == .internal) {
                 right.header.right_page = self.header.right_page;
 
                 const last = self.last_cell().?;
@@ -341,7 +369,7 @@ pub fn SlottedPage(comptime capacity: usize, comptime k: type, comptime v: type)
         }
 
         // FIXME: write tests for this when parents.full()
-        fn split_cascade(self: *Self, store: *Store, t: *Traversal) !struct { root: *Self, new_page: *Self } {
+        fn split_recursive_upwards(self: *Self, store: *Store, t: *Traversal) !struct { root: *Self, new_page: *Self } {
             var root = self;
 
             const left, const right = try self.split(store);
@@ -349,7 +377,7 @@ pub fn SlottedPage(comptime capacity: usize, comptime k: type, comptime v: type)
 
             if (crumb == null) {
                 // create a new SlottedPage with left, right as siblings
-                root = try create(store, .Internal);
+                root = try create(store, .internal);
 
                 root.header.right_page = right.id();
                 root.offsets[0] = 0;
@@ -366,15 +394,15 @@ pub fn SlottedPage(comptime capacity: usize, comptime k: type, comptime v: type)
             var parent, const idx = crumb.?;
 
             if (!parent.full()) {
-                parent.insert_siblings(idx, left, right);
+                parent.put_siblings(idx, left, right);
                 root = parent;
             } else {
-                const items = try parent.split_cascade(store, t);
+                const items = try parent.split_recursive_upwards(store, t);
 
-                if (idx < parent.len) {
-                    parent.insert_siblings(idx, left, right);
+                if (idx != MAGIC_OFFSET) {
+                    parent.put_siblings(idx, left, right);
                 } else {
-                    items.new_page.insert_siblings(idx - parent.len, left, right);
+                    items.new_page.put_siblings(idx - parent.len, left, right);
                 }
                 root = items.root;
             }
@@ -382,15 +410,50 @@ pub fn SlottedPage(comptime capacity: usize, comptime k: type, comptime v: type)
             return .{ .root = root, .new_page = right };
         }
 
+        /// Combine two slotted pages. Generally, elements from the right sibling are moved to the left one,
+        /// During the merge of nonleaf nodes, we have to pull the corresponding separator key from the parent
+        /// (i.e., demote it)
+        // TODO: signal dropping of this next page to the store ?
+        fn merge(self: *Self, other: *Self, store: *Store) !void {
+            // demote my header pointer
+            const kind = self.header.kind;
+
+            if (kind == .internal) {
+                const header_page = self.right_page().?;
+
+                const sep = blk: {
+                    const buf = store.fetch(header_page).?;
+                    const page: *Self = @ptrCast(@alignCast(buf));
+                    break :blk page.first_cell().?.key;
+                };
+
+                const cell: Cell = .{ .key = sep, .next_page = header_page };
+                self.push_cell(cell);
+            }
+
+            for (other.offsets[0..other.len()]) |idx| {
+                const cell = other.cells_slice()[idx];
+                self.push_cell(cell);
+            }
+
+            if (kind == .internal) {
+                self.header.right_page = other.right_page();
+            }
+        }
+
+        fn merge_recursive_upwards() !void {
+            // TODO: use the breadcrumbs from deletion to know which idx we need to overwrite
+            // the stitch point at and flag to store that some id's are now free again
+        }
+
         pub fn get(self: *const Self, store: *Store, key: k) ?v {
-            var t: Traversal = .{ .mode = .Search };
+            var t: Traversal = .{ .mode = .search };
 
             // SAFETY: no allocations are done in search mode
             const self_mut: *Self = @constCast(self);
-            const leaf = find_leaf(self_mut, store, &t, key) catch unreachable;
-
-            const cell = t.binary_search_cell(leaf, key) orelse return null;
-            return cell.value.?;
+            const leaf = self_mut.search(store, &t, key) catch unreachable;
+            const cell = t.binary_search_cell(leaf, key);
+            return cell.?.value.?;
         }
     };
 }
@@ -410,7 +473,7 @@ test "ordering" {
         usize,
         offsets[0..],
         Page.CmpHelpers.Ctx{ .key = 2, .cells = cells[0..] },
-        Page.CmpHelpers.cmp_key,
+        Page.CmpHelpers.cmp,
     );
     try std.testing.expectEqual(idx, 2);
 
@@ -419,7 +482,7 @@ test "ordering" {
         usize,
         offsets[0..],
         Page.CmpHelpers.Ctx{ .key = 4, .cells = cells[0..] },
-        Page.CmpHelpers.cmp_key,
+        Page.CmpHelpers.cmp,
     );
     try std.testing.expectEqual(idx, 3);
 }
@@ -437,7 +500,7 @@ test "splits on leaf node" {
     defer hs.deinit();
     var store = hs.store();
 
-    var root: *Page = try .create(&store, .Leaf);
+    var root: *Page = try .create(&store, .leaf);
     root.offsets = .{ 1, 0, 2 };
     root.cells = .{
         .{ .key = 1, .value = 1 },
@@ -473,10 +536,10 @@ test "splits on internal node" {
     var store = hs.store();
 
     // page that we'll use as the right ptr
-    var right_page: *Page = try .create(&store, .Leaf);
-    _ = try right_page.insert(gpa, &store, 3, 3);
+    var right_page: *Page = try .create(&store, .leaf);
+    _ = try right_page.put(gpa, &store, 3, 3);
 
-    var internal: *Page = try .create(&store, .Internal);
+    var internal: *Page = try .create(&store, .internal);
     internal.header.right_page = right_page.id();
     internal.cells = .{
         Page.Cell{ .key = 0 },
@@ -500,7 +563,7 @@ test "splits on internal node" {
     try std.testing.expectEqual(right.header.right_page, right_page.id());
 }
 
-test "insert siblings" {
+test "put siblings" {
     var allocator: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer allocator.deinit();
     const gpa = allocator.allocator();
@@ -513,15 +576,15 @@ test "insert siblings" {
     var store = hs.store();
 
     // setup
-    var left: *Page = try .create(&store, .Leaf);
-    _ = try left.insert(gpa, &store, 0, 0);
-    _ = try left.insert(gpa, &store, 1, 1);
+    var left: *Page = try .create(&store, .leaf);
+    _ = try left.put(gpa, &store, 0, 0);
+    _ = try left.put(gpa, &store, 1, 1);
 
-    var right: *Page = try .create(&store, .Leaf);
-    _ = try right.insert(gpa, &store, 2, 2);
-    _ = try right.insert(gpa, &store, 3, 3);
+    var right: *Page = try .create(&store, .leaf);
+    _ = try right.put(gpa, &store, 2, 2);
+    _ = try right.put(gpa, &store, 3, 3);
 
-    var root: *Page = try .create(&store, .Internal);
+    var root: *Page = try .create(&store, .internal);
     root.header.right_page = right.id();
     root.cells[0] = .{ .key = 2, .next_page = left.id() };
     root.offsets[0] = 0;
@@ -530,7 +593,7 @@ test "insert siblings" {
     // insert without touching right branch
     const left_left, const left_right = try left.split(&store);
     try std.testing.expectEqual(root.first_cell().?.key, 2);
-    root.insert_siblings(0, left_left, left_right);
+    root.put_siblings(0, left_left, left_right);
     try std.testing.expectEqual(root.first_cell().?.key, 1);
     try std.testing.expectEqual(root.last_cell().?.key, 2);
 
@@ -539,7 +602,7 @@ test "insert siblings" {
 
     // okay now split the item on the right
     const right_left, const right_right = try right.split(&store);
-    root.insert_siblings(Page.MAGIC_OFFSET, right_left, right_right);
+    root.put_siblings(Page.MAGIC_OFFSET, right_left, right_right);
     try std.testing.expectEqual(root.last_cell().?.key, 3);
     try std.testing.expectEqual(root.last_cell().?.next_page, right_left.id());
     try std.testing.expectEqual(root.header.right_page, right_right.id());

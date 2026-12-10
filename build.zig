@@ -10,11 +10,13 @@ const test_targets = [_]std.Target.Query{
 };
 
 pub fn build(b: *std.Build) void {
+    const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .fast });
+
     const b_tree_exe = b.addExecutable(.{
         .name = "btree",
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/main.zig"),
-            .optimize = b.standardOptimizeOption(.{}),
+            .optimize = optimize,
             .target = b.graph.host,
             // .link_libc = true,
         }),

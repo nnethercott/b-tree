@@ -40,6 +40,10 @@ pub const PageManager = struct {
         };
     }
 
+    fn deinit(target: *PageManager) void {
+        target.map.destroy(target.io);
+    }
+
     fn get_page(self: *const Self, page_id: usize) []u8 {
         return self.map.memory[page_id * self.page_size .. (page_id + 1) * self.page_size];
     }
@@ -71,7 +75,7 @@ pub const PageManager = struct {
         return self.get_page(id);
     }
 
-    // Returns a file-backed implementation of the `Store` interface
+    // Returns a mmap-backed implementation of the `Store` interface
     pub fn store(self: *Self) Store {
         return .{
             .ptr = self,
@@ -82,3 +86,5 @@ pub const PageManager = struct {
         };
     }
 };
+
+test "test mincore asserts single page touched" {}
