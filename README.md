@@ -94,3 +94,15 @@ const Cell = struct {
     next_page: ?usize = null,
 };
 ```
+
+
+# stuff i have to do slash ideas
+- "...even though we are dealing with 8KB pages, the pager itself will issue work with chunks of 2MB in size each time" [raven db](https://ayende.com/blog/195713-b/implementing-a-file-pager-in-zig-overall-design)
+    - right now i'm fetching `std.heap.pageSize()` many kb per alloc
+- check over the zig `SmpAllocator` definition to see how we tier memory sizes based on requests. we did something like next poweres of 2 in various classes
+    - could inform our allocation backend
+    - Q(to learn in freetime): how could a program use two different allocators ? 
+        - when one of them is an arena it makes sense, otherwise how do they "play nicely" ?
+- [raven db](https://ayende.com/blog/195745-c/implementing-a-file-pager-in-zig-managing-chunk-metadata)
+     - for the size of the block we're allocating we know the first few bits of the ptr addr can store metadata 
+        - example: 2mb = 2^21 => ptr must have 21 leading zeros. we can pack some info in there, then ignore it when reading from the ptr !
