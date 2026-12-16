@@ -1,12 +1,10 @@
 const std = @import("std");
 const expect = std.testing.expect;
 
-const btree = @import("tree.zig");
+const BeeTree = @import("tree.zig").BeeTree;
 const page = @import("slotted_page.zig");
 const manager = @import("page_manager.zig");
-const hash_store = @import("Store.zig").hash_store;
-
-const BTree = btree.BTree;
+const HashStore = @import("Store.zig").HashStore;
 
 pub fn main(init: std.process.Init) !void {
     // try foo(init);
@@ -18,13 +16,13 @@ fn bleh(init: std.process.Init) !void {
     // var tree: BTree(i32, [:0]const u8) = undefined;
     // tree.init(gpa);
     // fanout should be determined automatically
-    const Tree = BTree(2, [:0]const u8, [:0]const u8);
+    const Tree = BeeTree(2, [:0]const u8, [:0]const u8);
 
     var arena = init.arena;
     const gpa = arena.allocator();
 
     // this needs to be hidden !
-    var hs: hash_store(Tree.Page) = undefined;
+    var hs: HashStore(Tree.Page) = undefined;
     hs.init(gpa);
     defer hs.deinit();
     var store = hs.store();

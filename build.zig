@@ -52,8 +52,10 @@ pub fn build(b: *std.Build) void {
                 .root_source_file = b.path(file),
                 .target = b.resolveTargetQuery(target),
             }) });
+            // https://ziggit.dev/t/how-to-enable-more-logging-and-disable-caching-with-zig-build-test/2654
+            var run_test = b.addRunArtifact(unit_tests);
+            run_test.has_side_effects = true;
 
-            const run_test = b.addRunArtifact(unit_tests);
             test_step.dependOn(&run_test.step);
         }
     }

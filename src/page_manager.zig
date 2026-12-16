@@ -29,6 +29,7 @@ pub const PageManager = struct {
         errdefer file.close(io);
         try file.setLength(io, len);
 
+        // TODO: check if is this mapped private -> implies diff processes CoW iiuc
         const map = try file.createMemoryMap(io, .{ .len = len });
         errdefer map.destroy(io);
 

@@ -31,7 +31,7 @@ pub fn fetch(s: *Store, id: usize) ?[]u8 {
 }
 
 // testing impl
-pub fn hash_store(T: type) type {
+pub fn HashStore(T: type) type {
     return struct {
         allocator: std.mem.Allocator,
         next_id: usize = 0,
@@ -82,7 +82,7 @@ pub fn hash_store(T: type) type {
 test "hashstore works" {
     const Foo = struct { baz: []const u8 };
 
-    var hs: hash_store(Foo) = undefined;
+    var hs: HashStore(Foo) = undefined;
     hs.init(std.testing.allocator);
     defer hs.deinit();
 

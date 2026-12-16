@@ -106,3 +106,23 @@ const Cell = struct {
 - [raven db](https://ayende.com/blog/195745-c/implementing-a-file-pager-in-zig-managing-chunk-metadata)
      - for the size of the block we're allocating we know the first few bits of the ptr addr can store metadata 
         - example: 2mb = 2^21 => ptr must have 21 leading zeros. we can pack some info in there, then ignore it when reading from the ptr !
+
+- idea: testing impl using MAP_ANONYMOUS instead of the hashmap
+    -> this is just using `std.heap.page_allocator` i think
+
+- b-link tree for inspo on latching/crabbing 
+
+## from howard chu slides on lmdb
+- "LMDB uses a cursor struct with a fixed-size stack to record position in tree" 
+    - is this the same as our `Traversal` struct ? if so "fixed-size" would let us discard allocator passed everywhere
+- how does CoW relate to our slotted page ? like if one txn writes a new entry in some leaf does the kernel duplicate this page for us ?
+    - if so, how do we know its page id to update parent ptr ?
+- slide 105: 
+    - "Fixed Mapping
+        – Uses a fixed address for the memory map
+        – Allows complex pointer-based data structures to be
+        stored directly with minimal serialization
+        – Objects using persistent addresses can thus be
+        read back and used directly, with no deserialization"
+    - -> this puts into words nicely what we're doing !
+
