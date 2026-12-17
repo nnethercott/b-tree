@@ -74,7 +74,7 @@ The header store additional metadata used to identify a given slotted page. This
     freeblocks: u32 = 0,
     // each cell stores a pointer to the page where keys are lte than it.
     // here we take the sqlite approach and keep the next ptr in the header
-    right_page: ?usize = null,
+    right_page: ?SlottedPage = null,
 }
 ```
 
@@ -88,10 +88,8 @@ Leaf nodes store the actual values provided by users during a `tree.insert(k,v)`
 ```zig
 const Cell = struct {
     key: k,
-    /// case: `CellKind.Leaf`
     value: ?v = null,
-    /// case: `CellKind.Internal`
-    next_page: ?usize = null,
+    next_page: ?SlottedPage = null,
 };
 ```
 
