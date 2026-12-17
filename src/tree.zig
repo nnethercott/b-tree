@@ -5,29 +5,41 @@ const SlottedPage = @import("slotted_page.zig").SlottedPage;
 // a Store impl ? check out hashmap impl for syntax reference
 
 pub fn BeeTree(comptime fanout: usize, comptime k: type, comptime v: type) type {
+    if (fanout < 2) {
+        @compileError("fanout must be at least 2");
+    }
+
     return struct {
-        page: *Page,
+        root: *Page,
         gpa: std.mem.Allocator,
+        height: usize,
 
         const Self = @This();
         pub const Page = SlottedPage(k, v, fanout);
 
         pub fn init(target: *Self, gpa: std.mem.Allocator) !void {
             const page = try Page.create(gpa, .leaf);
-            target.* = .{ .page = page, .gpa = gpa };
+            target.* = .{ .root = page, .gpa = gpa, .height = 1 };
         }
 
         pub fn insert(self: *Self, key: k, value: v) !void {
-            self.page = try self.page.insert(self.gpa, key, value);
+            const root = try self.root.insert(self.gpa, key, value);
+
+            // if a split occured increment height
+            if (root != self.root) {
+                self.height += 1;
+            }
+
+            self.root = root;
         }
 
         pub fn get(self: *const Self, key: k) ?v {
-            return self.page.get(key);
+            return self.root.get(key);
         }
     };
 }
 
-test "bleh" {
+test "splits on beetree work as expected" {
     var allocator: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer allocator.deinit();
     const gpa = allocator.allocator();
@@ -41,11 +53,17 @@ test "bleh" {
     try tree.insert(2, 2);
 
     // OK a split should have occured
-    // const left = tree.root.cells[0];
-    // const right = tree.root.cells[1];
+    try std.testing.expectEqual(tree.height, 2);
 
-    // try std.testing.expectEqual(left.key, 0);
-    // try std.testing.expectEqual(right.key, 1);
+    const root = tree.root;
+    try std.testing.expectEqual(root.cells[0].key, 1);
+    try std.testing.expectEqual(root.len, 1);
 
-    return error.SkipZigTest;
+    const left = root.cells[0].next_page.?;
+    try std.testing.expectEqual(left.len, 1);
+
+    const right = root.header.right_page.?;
+    try std.testing.expectEqual(right.len, 2);
+
+    // return error.SkipZigTest;
 }

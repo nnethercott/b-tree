@@ -43,6 +43,7 @@ pub fn build(b: *std.Build) void {
     // imports are run twice ?
     const test_files = [_][]const u8{
         "src/slotted_page.zig",
+        "src/tree.zig",
     };
 
     for (test_files) |file| {

@@ -6,6 +6,10 @@ const expect = std.testing.expect;
 /// We take the N+1 convention in this design; leaf nodes may store N+1 elements,
 /// while internal nodes store at most N seperator keys.
 pub fn SlottedPage(comptime k: type, comptime v: type, comptime fanout: usize) type {
+    if (fanout < 2) {
+        @compileError("fanout must be larger than 1");
+    }
+
     return struct {
         header: Header,
         offsets: [fanout]usize = undefined,
@@ -17,6 +21,10 @@ pub fn SlottedPage(comptime k: type, comptime v: type, comptime fanout: usize) t
         /// Used to indicate if binary search for a key in a page is to the right.
         const MAGIC_OFFSET: comptime_int = fanout + 1;
 
+        // BUG: Header.right_page is a pointer. This is not a stable identifier between processes, as virtual
+        // address space will change.
+        // However, we can guarantee that ptr arithmetic will remain stable, i.e. lookups of the form
+        // const page: *SlottedPage = (base_new - base_old) + (ptr - base_old)
         const Header = struct {
             const CellKind = enum {
                 internal,
@@ -77,6 +85,17 @@ pub fn SlottedPage(comptime k: type, comptime v: type, comptime fanout: usize) t
             return self.cells[self.offsets[0]];
         }
 
+        fn min_key(self: *const Self) k {
+            if (self.header.kind == .leaf) {
+                return self.first_cell().?.key;
+            }
+            const child = if (self.len == 0)
+                self.header.right_page.?
+            else
+                self.first_cell().?.next_page.?;
+            return child.min_key();
+        }
+
         fn last_cell(self: *const Self) ?Cell {
             if (self.len == 0) {
                 return null;
@@ -114,10 +133,8 @@ pub fn SlottedPage(comptime k: type, comptime v: type, comptime fanout: usize) t
         fn insert_children_at(parent: *Self, partition_point: usize, left: *Self, right: *Self) void {
             const cell_idx = parent.next_free_cell_idx() orelse parent.len;
 
-            // NOTE: when you have a cell with just one header ptr this fails !
-            // case capacity = 1
             const cell: Cell = .{
-                .key = right.first_cell().?.key,
+                .key = right.min_key(),
                 .next_page = left,
             };
 
@@ -132,7 +149,7 @@ pub fn SlottedPage(comptime k: type, comptime v: type, comptime fanout: usize) t
             }
 
             // shift offsets to the right by 1 at idx to make room for new cell
-            @memcpy(parent.offsets[partition_point + 1 .. parent.len + 1], parent.offsets[partition_point..parent.len]);
+            @memmove(parent.offsets[partition_point + 1 .. parent.len + 1], parent.offsets[partition_point..parent.len]);
 
             parent.offsets[partition_point] = cell_idx;
             parent.cells[cell_idx] = cell;
@@ -258,7 +275,7 @@ pub fn SlottedPage(comptime k: type, comptime v: type, comptime fanout: usize) t
                 };
 
                 if (self.mode == .insert) {
-                    self.breadcrumbs.append(self.gpa.?, .{ page, partition_idx }) catch return error.FailedToAllocate;
+                    try self.breadcrumbs.append(self.gpa.?, .{ page, partition_idx });
                 }
 
                 return next_page;
@@ -275,24 +292,20 @@ pub fn SlottedPage(comptime k: type, comptime v: type, comptime fanout: usize) t
             }
         }
 
-        // FIXME: should get rid of gpa here, it's only needed in the Traversal
-        // the height of the tree can be computed by info in (store, fanout)
         pub fn insert(self: *Self, gpa: std.mem.Allocator, key: k, value: v) !*Self {
             var root = self;
 
             var t: Traversal = .{ .mode = .insert, .gpa = gpa };
             defer t.clear_and_free();
 
-            var leaf = try self.search(key, &t);
+            var target = try self.search(key, &t);
 
-            if (leaf.full()) {
-                const items = try leaf.split_upwards(gpa, &t);
+            if (target.full()) {
+                const items = try target.split_upwards(gpa, &t);
                 const right = items.new_page;
 
-                if (less_than(key, right.first_cell().?.key)) {
-                    leaf = self;
-                } else {
-                    leaf = right;
+                if (!less_than(key, right.first_cell().?.key)) {
+                    target = right;
                 }
 
                 // if we visited each breadcrumb we may have created a new root
@@ -301,12 +314,12 @@ pub fn SlottedPage(comptime k: type, comptime v: type, comptime fanout: usize) t
                 }
             }
 
-            leaf.append(.{ .key = key, .value = value });
+            target.append(.{ .key = key, .value = value });
 
             std.sort.heap(
                 usize,
-                leaf.offsets[0..leaf.len],
-                CmpHelpers.Ctx{ .key = key, .cells = leaf.cells_slice() },
+                target.offsets[0..target.len],
+                CmpHelpers.Ctx{ .key = key, .cells = target.cells_slice() },
                 CmpHelpers.lt,
             );
 
@@ -335,7 +348,7 @@ pub fn SlottedPage(comptime k: type, comptime v: type, comptime fanout: usize) t
 
                 const last = self.last_cell().?;
                 self.header.right_page = last.next_page;
-                self.available(self.len - 1);
+                self.available(self.offsets[self.len - 1]);
                 self.len -= 1;
             }
 
@@ -343,7 +356,11 @@ pub fn SlottedPage(comptime k: type, comptime v: type, comptime fanout: usize) t
         }
 
         // FIXME: write tests for this when parents.full()
-        fn split_upwards(self: *Self, gpa: std.mem.Allocator, t: *Traversal) !struct { root: *Self, new_page: *Self } {
+        fn split_upwards(
+            self: *Self,
+            gpa: std.mem.Allocator,
+            t: *Traversal,
+        ) !struct { root: *Self, new_page: *Self } {
             var root = self;
             const left, const right = try self.split(gpa);
             const crumb = t.breadcrumbs.pop();
@@ -357,7 +374,7 @@ pub fn SlottedPage(comptime k: type, comptime v: type, comptime fanout: usize) t
                 };
                 root.offsets[0] = 0;
                 root.cells[0] = .{
-                    .key = right.first_cell().?.key,
+                    .key = right.min_key(),
                     .next_page = left,
                 };
                 root.len = 1;
@@ -371,10 +388,16 @@ pub fn SlottedPage(comptime k: type, comptime v: type, comptime fanout: usize) t
             if (parent.full()) {
                 const items = try parent.split_upwards(gpa, t);
 
-                if (idx != MAGIC_OFFSET) {
+                // Since the parent may have also split, `idx` as recorded by the traversal
+                // may be s.t. idx > parent.len.
+                if (idx == MAGIC_OFFSET) {
+                    items.new_page.insert_children_at(MAGIC_OFFSET, left, right);
+                } else if (idx < parent.len) {
                     parent.insert_children_at(idx, left, right);
+                } else if (idx == parent.len) {
+                    parent.insert_children_at(MAGIC_OFFSET, left, right);
                 } else {
-                    items.new_page.insert_children_at(idx - parent.len, left, right);
+                    items.new_page.insert_children_at(idx - parent.len - 1, left, right);
                 }
                 root = items.root;
             } else {
@@ -395,11 +418,11 @@ pub fn SlottedPage(comptime k: type, comptime v: type, comptime fanout: usize) t
 
             if (kind == .internal) {
                 const next_page = self.right_page().?;
-                const cell: Cell = .{ .key = next_page.first_cell().?.key, .next_page = next_page };
+                const cell: Cell = .{ .key = next_page.min_key(), .next_page = next_page };
                 self.append(cell);
             }
 
-            for (other.offsets[0..other.len()]) |idx| {
+            for (other.offsets[0..other.len]) |idx| {
                 const cell = other.cells_slice()[idx];
                 self.append(cell);
             }
@@ -569,8 +592,56 @@ test "insert siblings" {
     try std.testing.expectEqual(root.header.right_page, right_right);
 }
 
-// FIXME: write a test for splitCascade
-test "split cascade" {}
+test "split cascade" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+
+    const n = 40;
+
+    // ascending: always splits the far-right page (MAGIC_OFFSET path)
+    {
+        const Page = SlottedPage(i32, i32, 3);
+        var root = try Page.create(gpa, .leaf);
+        for (0..n) |i| {
+            root = try root.insert(gpa, @intCast(i), @intCast(i));
+        }
+        for (0..n) |i| {
+            try std.testing.expectEqual(@as(?i32, @intCast(i)), root.get(@intCast(i)));
+        }
+    }
+
+    // descending: always splits the far-left page
+    {
+        const Page = SlottedPage(i32, i32, 3);
+        var root = try Page.create(gpa, .leaf);
+        var i: i32 = n;
+        while (i > 0) {
+            i -= 1;
+            root = try root.insert(gpa, i, i);
+        }
+        i = 0;
+        while (i < n) : (i += 1) {
+            try std.testing.expectEqual(@as(?i32, i), root.get(i));
+        }
+    }
+
+    // pseudo-random order: exercises mid-page partition points
+    {
+        const Page = SlottedPage(i32, i32, 3);
+        var root = try Page.create(gpa, .leaf);
+        var prng: std.Random.DefaultPrng = .init(0x5eed);
+        var order: [n]i32 = undefined;
+        for (&order, 0..) |*o, i| o.* = @intCast(i);
+        prng.random().shuffle(i32, &order);
+        for (order) |k| {
+            root = try root.insert(gpa, k, k);
+        }
+        for (0..n) |i| {
+            try std.testing.expectEqual(@as(?i32, @intCast(i)), root.get(@intCast(i)));
+        }
+    }
+}
 
 // i. offset_idx == fanout (leaf was in right page of parent)
 // WARN: I'm unsure this case is handled properly:

@@ -74,7 +74,7 @@ The header store additional metadata used to identify a given slotted page. This
     freeblocks: u32 = 0,
     // each cell stores a pointer to the page where keys are lte than it.
     // here we take the sqlite approach and keep the next ptr in the header
-    right_page: ?SlottedPage = null,
+    right_page: ?*SlottedPage = null,
 }
 ```
 
