@@ -7,28 +7,13 @@ const manager = @import("page_manager.zig");
 const HashStore = @import("Store.zig").HashStore;
 
 pub fn main(init: std.process.Init) !void {
-    // try foo(init);
-    try bleh(init);
-}
-
-// TODO: how to do tmp dir + page managed store ?
-fn bleh(init: std.process.Init) !void {
-    // var tree: BTree(i32, [:0]const u8) = undefined;
-    // tree.init(gpa);
-    // fanout should be determined automatically
-    const Tree = BeeTree(2, [:0]const u8, [:0]const u8);
-
     var arena = init.arena;
     const gpa = arena.allocator();
 
-    // this needs to be hidden !
-    var hs: HashStore(Tree.Page) = undefined;
-    hs.init(gpa);
-    defer hs.deinit();
-    var store = hs.store();
+    const Tree = BeeTree(2, [:0]const u8, [:0]const u8);
     var tree: Tree = undefined;
-    try tree.init(&store);
+    try tree.init(gpa);
 
-    try tree.insert(gpa, "hello", "world");
+    try tree.insert("hello", "world");
     std.debug.print("{s}\n", .{tree.get("hello").?});
 }

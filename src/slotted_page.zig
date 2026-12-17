@@ -60,12 +60,14 @@ pub fn SlottedPage(comptime k: type, comptime v: type, comptime fanout: usize) t
         };
 
         /// Provisions the raw bytes and id for a new SlottedPage
-        pub fn init(target: *Self, kind: Header.CellKind) void {
+        pub fn create(gpa: std.mem.Allocator, kind: Header.CellKind) !*Self {
+            const target = try gpa.create(Self);
             target.* = .{
                 .header = .{
                     .kind = kind,
                 },
             };
+            return target;
         }
 
         fn first_cell(self: *const Self) ?Cell {
@@ -314,8 +316,7 @@ pub fn SlottedPage(comptime k: type, comptime v: type, comptime fanout: usize) t
         fn split(self: *Self, gpa: std.mem.Allocator) !struct { *Self, *Self } {
             if (!self.full()) return error.NoNeedToSplit;
 
-            var right = try gpa.create(Self);
-            right.init(self.header.kind);
+            var right = try create(gpa, self.header.kind);
 
             // hacky @divCeil in zig 0.16
             const half: comptime_int = @divFloor(fanout, 2) + (fanout % 2);
@@ -465,8 +466,7 @@ test "splits on leaf node" {
 
     const Page = SlottedPage(i32, i32, 3);
 
-    var root: Page = undefined;
-    root.init(.leaf);
+    var root = try Page.create(gpa, .leaf);
 
     root.offsets = .{ 1, 0, 2 };
     root.cells = .{
@@ -498,13 +498,10 @@ test "splits on internal node" {
     const Page = SlottedPage(i32, i32, 3);
 
     // page that we'll use as the right ptr
-    var right_page = try gpa.create(Page);
-    right_page.init(.leaf);
-
+    var right_page = try Page.create(gpa, .leaf);
     _ = try right_page.insert(gpa, 3, 3);
 
-    var internal = try gpa.create(Page);
-    internal.init(.internal);
+    var internal = try Page.create(gpa, .internal);
 
     internal.header.right_page = right_page;
     internal.cells = .{
@@ -537,20 +534,17 @@ test "insert siblings" {
     const Page = SlottedPage(i32, i32, 2);
 
     // setup
-    var left = try gpa.create(Page);
-    left.init(.leaf);
+    var left = try Page.create(gpa, .leaf);
 
     _ = try left.insert(gpa, 0, 0);
     _ = try left.insert(gpa, 1, 1);
 
-    var right = try gpa.create(Page);
-    right.init(.leaf);
+    var right = try Page.create(gpa, .leaf);
 
     _ = try right.insert(gpa, 2, 2);
     _ = try right.insert(gpa, 3, 3);
 
-    var root = try gpa.create(Page);
-    root.init(.internal);
+    var root = try Page.create(gpa, .internal);
 
     root.header.right_page = right;
     root.cells[0] = .{ .key = 2, .next_page = left };
